@@ -15,6 +15,11 @@ object Music {
     @Volatile var status = ""
     @Volatile var busy = false
     @Volatile var cancel = false
+    @Volatile var paused = false
+    @Volatile var current: Task? = null
+    var title = ""; var index = 0; var total = 0
+    fun togglePause() { paused = !paused; if (paused) current?.stop = true }
+    fun stop() { cancel = true; current?.stop = true }
 
     private fun page(u: String, token: String = "") = Engine.open(u, mapOf("User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0 Safari/537.36") +
         if (token.isEmpty()) emptyMap() else mapOf("Authorization" to "Bearer $token")).run { check(responseCode == 200) { "Spotify HTTP $responseCode" }; inputStream.bufferedReader().use { it.readText() } }
@@ -84,11 +89,12 @@ object Music {
 
     fun download(c: android.content.Context, name: String, songs: List<Song>) {
         if (busy) return
-        busy = true; cancel = false
+        busy = true; cancel = false; paused = false; title = name; index = 0; total = songs.size; status = "Shuru ho raha hai"
         val app = c.applicationContext
         val service = Intent(app, Keep::class.java)
         val nm = app.getSystemService(NotificationManager::class.java)
-        fun note(t: String) { status = t; nm.notify(99991, Engine.builder(app).setSmallIcon(android.R.drawable.stat_sys_download).setContentTitle(name).setContentText(t).setOnlyAlertOnce(true).build()) }
+        fun note(t: String) { status = t; nm.notify(99991, Engine.builder(app).setSmallIcon(android.R.drawable.stat_sys_download).setContentTitle(name).setContentText(t).setOnlyAlertOnce(true)
+            .setContentIntent(PendingIntent.getActivity(app, 0, Intent(app, DownloadsActivity::class.java), PendingIntent.FLAG_IMMUTABLE)).build()) }
         Engine.active.incrementAndGet(); Engine.start(app, service)
         thread {
             val dir = File(app.filesDir, "music").apply { deleteRecursively(); mkdirs() }
@@ -96,10 +102,24 @@ object Music {
                 var failed = 0
                 val missed = StringBuilder()
                 songs.forEachIndexed { i, s ->
-                    if (cancel) error("Roka gaya")
-                    note("${i + 1}/${songs.size}  ${s.title}" + if (failed > 0) "  ($failed fail)" else "")
+                    index = i
+                    note("${s.title}" + if (failed > 0) "  ($failed fail)" else "")
                     val file = File(dir, "%03d - %s.m4a".format(i + 1, clean("${s.artist} - ${s.title}")))
-                    runCatching { val q = resolve(s); Engine.fetch(Task(file.name, q.url, q.h, null, {}), q.url, file, 0) }.onFailure { file.delete(); failed++; missed.appendLine("${s.artist} - ${s.title}: ${it.message}") }
+                    var task: Task? = null
+                    while (true) {
+                        while (paused && !cancel) Thread.sleep(300)
+                        if (cancel) error("Cancel kiya")
+                        try {
+                            val q = resolve(s)
+                            // the same task is reused after a pause, so finished chunks are not downloaded again
+                            val t = task ?: Task(file.name, q.url, q.h, null, {}).also { task = it }
+                            t.stop = false; current = t
+                            if (!paused && !cancel) { Engine.fetch(t, t.url, file, 0); break }
+                        } catch (e: Exception) {
+                            if (paused || cancel) continue
+                            file.delete(); failed++; missed.appendLine("${s.artist} - ${s.title}: ${e.message}"); break
+                        }
+                    }
                 }
                 check(dir.listFiles().orEmpty().isNotEmpty()) { "Koi gaana download nahi hua" }
                 // the zip says which songs are missing
@@ -112,10 +132,11 @@ object Music {
                         files.forEach { f -> z.putNextEntry(ZipEntry(f.name)); f.inputStream().use { it.copyTo(z) }; z.closeEntry(); f.delete() }
                     }
                 }
-                Engine.save(app, out, out.name, if (songs.size == 1) "audio/mp4" else "application/zip")
+                val mime = if (songs.size == 1) "audio/mp4" else "application/zip"
+                Engine.remember(app, out.name, Engine.save(app, out, out.name, mime), mime)
                 note("Downloads me save: ${out.name}" + if (failed > 0) "  ·  $failed gaane nahi mile" else "")
             } catch (e: Exception) { note("Fail: ${e.message}") }
-            finally { dir.deleteRecursively(); busy = false; Engine.active.decrementAndGet(); Engine.start(app, service) }
+            finally { dir.deleteRecursively(); busy = false; current = null; Engine.active.decrementAndGet(); Engine.start(app, service) }
         }
     }
 }
@@ -153,7 +174,7 @@ class MusicActivity : Activity() {
             }
         }
         page.addView(text("Music", 26f, true)); page.addView(query)
-        page.addView(pill("Fetch", "#FFD6A5") {
+        val go = pill("Fetch", "#FFD6A5") {
             val q = query.text.toString().trim()
             if (q.isEmpty()) return@pill
             val mine = ++request
@@ -165,12 +186,26 @@ class MusicActivity : Activity() {
                 }
                 runOnUiThread { if (mine == request) { status.text = r.exceptionOrNull()?.message.orEmpty(); r.getOrNull()?.let { show(it.first, it.second) } } }
             }
-        }, gap())
+        }
+        page.addView(go, gap())
         page.addView(status, gap())
-        page.addView(pill("Download roko", "#FFFDF7") { Music.cancel = true }, gap())
+        val job = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        page.addView(job)
         page.addView(list)
         setContentView(ScrollView(this).apply { addView(page); setBackgroundColor(PAPER); fitsSystemWindows = true })
-        tick.post(object : Runnable { override fun run() { if (Music.busy || Music.status.startsWith("Downloads") || Music.status.startsWith("Fail")) status.text = Music.status; tick.postDelayed(this, 800) } })
+        // the progress card exists only while something is downloading
+        var card: JobCard? = null
+        tick.post(object : Runnable {
+            override fun run() {
+                if (Music.busy) {
+                    if (card == null) card = musicCard().also { job.addView(it.view, gap()); it.view.rise(0) }
+                    card?.showMusic()
+                } else if (card != null) { card = null; job.removeAllViews(); status.text = Music.status }
+                tick.postDelayed(this, 500)
+            }
+        })
+        // a Spotify link sent from another screen is fetched right away
+        intent.getStringExtra("q")?.let { query.setText(it); go.performClick() }
     }
     override fun onDestroy() { tick.removeCallbacksAndMessages(null); super.onDestroy() }
 }

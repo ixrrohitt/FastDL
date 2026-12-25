@@ -165,6 +165,11 @@ object Engine {
         }
     }
 
+    @Synchronized fun remember(c: Context, name: String, uri: Uri, mime: String) {
+        val p = c.getSharedPreferences("history", Context.MODE_PRIVATE)
+        p.edit().putString("list", (listOf("$name\t$uri\t$mime") + p.getString("list", "")!!.lines().filter { it.isNotEmpty() }).take(100).joinToString("\n")).apply()
+    }
+
     fun tmp(c: Context, t: Task) = List(11) { File(c.filesDir, "${t.id}.$it") } + List(10) { File(c.filesDir, "${t.id}.$it.d") }
 
     fun run(app: Context, t: Task) {

@@ -89,6 +89,7 @@ object Fetch {
     }
 
     fun run(a: Activity, u: String) {
+        if ("open.spotify.com/" in u) return a.startActivity(Intent(a, MusicActivity::class.java).putExtra("q", u))
         ready(u)?.let { it.page = u; return choose(a, it) }
         val msg = a.text("Link check ho raha hai…", 16f).apply { setPadding(a.dp(24), a.dp(24), a.dp(24), a.dp(24)) }
         var cancelled = false
