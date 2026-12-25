@@ -49,7 +49,9 @@ object Engine {
         if (out.length() != total) have.clear()
         RandomAccessFile(out, "rw").use { it.setLength(total) }
         t.total = total; t.done.set(have.sumOf { minOf(CHUNK, total - it) })
-        val next = AtomicLong()
+        val queue = ConcurrentLinkedQueue((0L until total step CHUNK).filter { it !in have })
+        // how far each started chunk has been written, shared by every connection working on it
+        val reach = ConcurrentHashMap<Long, AtomicLong>()
         val failed = AtomicBoolean()
         val pool = Executors.newFixedThreadPool(8)
         try {
@@ -57,31 +59,44 @@ object Engine {
                 RandomAccessFile(out, "rw").use { f ->
                     val b = ByteArray(1 shl 16)
                     while (!failed.get() && !t.stop) {
-                        val start = next.getAndAdd(CHUNK)
-                        if (start >= total) break
-                        if (start in have) continue
-                        var pos = start
+                        // untouched chunks first; after that, help finish the one with the most left
+                        val start = queue.poll() ?: reach.entries.filter { it.key !in have }
+                            .maxByOrNull { minOf(it.key + CHUNK, total) - it.value.get() }?.key ?: break
                         val end = minOf(start + CHUNK, total) - 1
+                        val mark = reach.getOrPut(start) { AtomicLong(start) }
                         var tries = 0
-                        while (pos <= end && !failed.get() && !t.stop) try {
+                        while (mark.get() <= end && !failed.get() && !t.stop) try {
+                            var pos = mark.get()
                             val c = open(url, t.h, "bytes=$pos-$end")
+                            c.readTimeout = 10000
                             if (c.responseCode != 206) {
                                 if (c.responseCode == 429) Thread.sleep(c.getHeaderFieldInt("Retry-After", 5).coerceIn(1, 60) * 1000L)
                                 throw IOException("HTTP ${c.responseCode}")
                             }
+                            var slow = false
+                            var since = SystemClock.elapsedRealtime()
+                            var got = 0L
                             c.inputStream.use { i ->
-                                while (pos <= end && !t.stop) {
+                                while (pos <= end && mark.get() <= end && !t.stop && !slow) {
                                     val n = i.read(b, 0, minOf(b.size.toLong(), end - pos + 1).toInt())
                                     if (n < 0) break
-                                    f.seek(pos); f.write(b, 0, n); pos += n; t.done.addAndGet(n.toLong())
+                                    f.seek(pos); f.write(b, 0, n); pos += n
+                                    val reached = pos
+                                    val before = mark.getAndUpdate { maxOf(it, reached) }
+                                    if (reached > before) t.done.addAndGet(reached - before)
+                                    got += n
+                                    val now = SystemClock.elapsedRealtime()
+                                    // under 20 KB/s for 6 s: drop this connection and open a fresh one
+                                    if (now - since > 6000) { slow = got < 120_000; since = now; got = 0 }
                                 }
                             }
-                            if (pos <= end && !t.stop) throw IOException("Connection closed")
+                            if (!slow && pos <= end && mark.get() <= end && !t.stop) throw IOException("Connection closed")
                         } catch (e: Exception) {
+                            if (mark.get() > end) break
                             if (++tries > 12) { failed.set(true); throw e }
-                            Thread.sleep(minOf(1000L * tries, 8000L))
+                            Thread.sleep(minOf(500L * tries, 4000L))
                         }
-                        if (pos > end) { have.add(start); t.save() }
+                        if (mark.get() > end && have.add(start)) t.save()
                     }
                 }
             } }.forEach { it.get() }
