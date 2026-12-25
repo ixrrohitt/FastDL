@@ -79,7 +79,7 @@ class PlayerActivity : Activity() {
         host?.optString("ref").orEmpty().let { if (it.isNotEmpty()) h["Referer"] = it }
         Thread {
             val file = if (media.isNotEmpty()) Q("Stream", media, null, host!!.optString("ext"), h, false)
-                else if ("/fdl/" in link) Q("File", link, null, "mp4", emptyMap(), false)
+                else if ("/fdl/" in link) Q("File", link, null, "mp4", mapOf("ngrok-skip-browser-warning" to "1"), false)
                 else if (listOf("youtu", "instagram.", "facebook.").any { it in link }) null else directQ(link, h)
             val info = file?.let { Info("video", listOf(it), "", "") }
                 ?: runCatching { Fetch.load(applicationContext, link).get() }.getOrNull()
@@ -135,16 +135,11 @@ class PlayerActivity : Activity() {
             requestedOrientation = if (resources.configuration.orientation == 2) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         }
         val room = pill("Party", "#FFD6A5") {
-            if (Party.active) AlertDialog.Builder(this).setTitle("Room ${Party.code}  ·  ${if (Party.owner) "tum host ho" else "joined"}")
-                .setPositiveButton("Code copy") { _, _ -> copy(Party.code) }
-                .setNegativeButton("Room chhodo") { _, _ -> Party.leave(); Share.stop(); toast("Room chhod diya") }.show()
-            else {
+            if (!Party.active) {
                 Party.name = userName().ifEmpty { "Host" }
-                val code = newRoomCode()
-                Party.start(code, true) { toast(it) }
-                copy(code); toast("Room bana: $code")
-                if (page.startsWith("content:") && Share.serve(this, page).isEmpty()) toast("Phone ki video ke liye same Wi-Fi ya hotspot chahiye")
+                Party.start(newRoomCode(), true) { toast(it) }
             }
+            startActivity(Intent(this, RoomActivity::class.java))
         }
         val bar = LinearLayout(this).apply {
             fitsSystemWindows = true; setPadding(dp(8), dp(8), dp(8), dp(8))
@@ -166,7 +161,6 @@ class PlayerActivity : Activity() {
     override fun onStop() { super.onStop(); if (::p.isInitialized) { applying = true; p.pause(); applying = false } }
     override fun onDestroy() {
         beat.removeCallbacksAndMessages(null); Party.onMessage = null; Share.stop()
-        if (Party.active && !Party.owner) Party.leave()
         if (::p.isInitialized) p.release()
         super.onDestroy()
     }

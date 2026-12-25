@@ -78,8 +78,8 @@ object Engine {
                             }
                             if (pos <= end && !t.stop) throw IOException("Connection closed")
                         } catch (e: Exception) {
-                            if (++tries > 5) { failed.set(true); throw e }
-                            Thread.sleep(1000L * tries)
+                            if (++tries > 12) { failed.set(true); throw e }
+                            Thread.sleep(minOf(1000L * tries, 8000L))
                         }
                         if (pos > end) { have.add(start); t.save() }
                     }
@@ -190,10 +190,15 @@ object Engine {
             val f = tmp(app, t)
             t.save = { store(app) }
             try {
-                fetch(t, t.url, f[0], 0)
+                // flaky networks: retry the whole step a few times, finished chunks are kept
+                fun get(u: String, out: File, part: Int) {
+                    var n = 0
+                    while (true) try { return fetch(t, u, out, part) } catch (e: Exception) { if (t.stop || ++n > 3) throw e; Thread.sleep(3000L * n) }
+                }
+                get(t.url, f[0], 0)
                 var result = f[0]
                 if (t.audio != null) {
-                    val tracks = t.audio.split('\n').mapIndexed { n, x -> fetch(t, x.substringAfter('\t'), f[n + 1], n + 1); x.substringBefore('\t', "") to f[n + 1] }
+                    val tracks = t.audio.split('\n').mapIndexed { n, x -> get(x.substringAfter('\t'), f[n + 1], n + 1); x.substringBefore('\t', "") to f[n + 1] }
                     t.state = "Merging"
                     mux(f[0], tracks, f[10], t.name.endsWith(".webm")); result = f[10]
                 }

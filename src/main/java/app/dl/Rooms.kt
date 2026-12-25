@@ -13,45 +13,21 @@ private fun Activity.openRoom(code: String, owner: Boolean) {
     Party.start(code, owner) { Toast.makeText(app, it, Toast.LENGTH_LONG).show() }
 }
 
-/** Owner picks what the room watches: a phone video or an online link. */
-private fun Activity.chooseSource() {
-    AlertDialog.Builder(this).setTitle("Kya chalana hai?  ·  Room ${Party.code}").setItems(arrayOf("Phone ki video", "Online link")) { _, i ->
-        if (i == 0) startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("video/*"), 7)
-        else {
-            val link = input("YouTube ya video ka link")
-            AlertDialog.Builder(this).setTitle("Online link").setView(padded(link)).setPositiveButton("Chalao") { _, _ ->
-                val u = Regex("https?://\\S+").find(link.text)?.value
-                if (u == null) Toast.makeText(this, "Sahi link daalo", Toast.LENGTH_SHORT).show() else streamLink(u)
-            }.show()
-        }
-    }.show()
-}
-
 fun Activity.partyMenu() {
-    if (Party.active && Party.owner) {
-        AlertDialog.Builder(this).setTitle("Room ${Party.code}")
-            .setPositiveButton("Video chuno") { _, _ -> chooseSource() }
-            .setNeutralButton("Code copy") { _, _ -> copy(Party.code) }
-            .setNegativeButton("Room band karo") { _, _ -> Party.leave(); Share.stop() }.show()
-        return
-    }
+    val room = Intent(this, RoomActivity::class.java)
+    if (Party.active) return startActivity(room)
     val name = input("Tumhara naam").apply { setText(userName()) }
     fun remember() {
         Party.name = name.text.toString().trim().take(20).ifEmpty { "Dost" }
         getSharedPreferences("party", 0).edit().putString("name", Party.name).apply()
     }
     AlertDialog.Builder(this).setTitle("Watch party").setView(padded(name))
-        .setNeutralButton("Phone ki video") { _, _ ->
-            remember(); openRoom(newRoomCode(), true)
-            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("video/*"), 7)
-        }
-        .setPositiveButton("Join karo") { _, _ ->
+        .setPositiveButton("Room banao") { _, _ -> remember(); openRoom(newRoomCode(), true); startActivity(room) }
+        .setNegativeButton("Join karo") { _, _ ->
             remember()
-            val code = input("8 letter ka room code")
+            val code = input("Room code")
             AlertDialog.Builder(this).setTitle("Room join").setView(padded(code)).setPositiveButton("Join") { _, _ ->
-                PlayerActivity.list = emptyList(); PlayerActivity.page = ""
-                openRoom(code.text.toString().trim().uppercase(), false)
-                startActivity(Intent(this, PlayerActivity::class.java))
+                openRoom(code.text.toString().trim().uppercase(), false); startActivity(room)
             }.show()
         }.show()
 }
