@@ -29,7 +29,7 @@ object Engine {
 
     val tasks = CopyOnWriteArrayList<Task>()
 
-    fun fetch(t: Task, url: String, out: File, part: Int) {
+    fun fetch(t: Task, url: String, out: File, part: Int, threads: Int = 8) {
         if (url.endsWith("#hls")) return Hls.fetch(t, url, out)
         val probe = open(url, t.h, "bytes=0-0")
         val total = if (probe.responseCode == 206) probe.getHeaderField("Content-Range")?.substringAfter('/')?.toLongOrNull() ?: -1L else -1L
@@ -53,9 +53,9 @@ object Engine {
         // how far each started chunk has been written, shared by every connection working on it
         val reach = ConcurrentHashMap<Long, AtomicLong>()
         val failed = AtomicBoolean()
-        val pool = Executors.newFixedThreadPool(8)
+        val pool = Executors.newFixedThreadPool(threads)
         try {
-            List(8) { pool.submit {
+            List(threads) { pool.submit {
                 RandomAccessFile(out, "rw").use { f ->
                     val b = ByteArray(1 shl 16)
                     while (!failed.get() && !t.stop) {
@@ -93,7 +93,8 @@ object Engine {
                             if (!slow && pos <= end && mark.get() <= end && !t.stop) throw IOException("Connection closed")
                         } catch (e: Exception) {
                             if (mark.get() > end) break
-                            if (++tries > 12) { failed.set(true); throw e }
+                            val dead = listOf("403", "404", "410").any { "HTTP $it" == e.message }
+                            if (++tries > (if (dead) 2 else 12)) { failed.set(true); throw e }
                             Thread.sleep(minOf(500L * tries, 4000L))
                         }
                         if (mark.get() > end && have.add(start)) t.save()

@@ -20,6 +20,7 @@ class PlayerActivity : Activity() {
     private var audio: String? = null
     private var applying = false
     private var retries = 0
+    private var refreshed = 0
     private var warned = -1
     private var quietUntil = 0L
     private var loading = ""
@@ -73,6 +74,24 @@ class PlayerActivity : Activity() {
         if (Party.owner) publish(jump)
     }
 
+    /** YouTube refused the stream link: get a fresh one and carry on from the same second. */
+    private fun refresh() {
+        val at = p.currentPosition
+        val old = list.getOrNull(index)
+        val link = page
+        toast("Naya link le rahe hain…")
+        Thread {
+            val info = runCatching { Tube.info(link) }.getOrNull()
+            runOnUiThread {
+                if (isDestroyed || link != page) return@runOnUiThread
+                if (info == null) return@runOnUiThread toast("Naya link nahi mila")
+                val i = info.list.indexOfFirst { it.label == old?.label }.coerceAtLeast(0)
+                audio = null
+                if (list.size == 1) { list = listOf(info.list[i]); play(0, at) } else { list = info.list; play(i, at) }
+            }
+        }.start()
+    }
+
     private fun open(link: String) {
         if (loading == link) return
         loading = link; toast("Room ka video load ho raha hai…")
@@ -109,6 +128,9 @@ class PlayerActivity : Activity() {
             }
             override fun onPlayerError(error: PlaybackException) {
                 // one silent retry from the same spot, then show the real reason
+                val status = generateSequence<Throwable>(error) { it.cause }
+                    .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>().firstOrNull()?.responseCode
+                if (status == 403 && "youtu" in page && refreshed++ < 3) return refresh()
                 if (retries++ < 1) { p.prepare(); return }
                 var cause: Throwable? = error
                 val why = StringBuilder(error.errorCodeName)

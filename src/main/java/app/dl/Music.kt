@@ -16,10 +16,10 @@ object Music {
     @Volatile var busy = false
     @Volatile var cancel = false
     @Volatile var paused = false
-    @Volatile var current: Task? = null
+    val running = java.util.concurrent.ConcurrentHashMap<Int, Task>()
     var title = ""; var index = 0; var total = 0
-    fun togglePause() { paused = !paused; if (paused) current?.stop = true }
-    fun stop() { cancel = true; current?.stop = true }
+    fun togglePause() { paused = !paused; if (paused) running.values.forEach { it.stop = true } }
+    fun stop() { cancel = true; running.values.forEach { it.stop = true } }
 
     private fun page(u: String, token: String = "") = Engine.open(u, mapOf("User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0 Safari/537.36") +
         if (token.isEmpty()) emptyMap() else mapOf("Authorization" to "Bearer $token")).run { check(responseCode == 200) { "Spotify HTTP $responseCode" }; inputStream.bufferedReader().use { it.readText() } }
@@ -99,28 +99,49 @@ object Music {
         thread {
             val dir = File(app.filesDir, "music").apply { deleteRecursively(); mkdirs() }
             try {
-                var failed = 0
                 val missed = StringBuilder()
-                songs.forEachIndexed { i, s ->
-                    index = i
-                    note("${s.title}" + if (failed > 0) "  ($failed fail)" else "")
-                    val file = File(dir, "%03d - %s.m4a".format(i + 1, clean("${s.artist} - ${s.title}")))
-                    var task: Task? = null
-                    while (true) {
-                        while (paused && !cancel) Thread.sleep(300)
-                        if (cancel) error("Cancel kiya")
-                        try {
-                            val q = resolve(s)
-                            // the same task is reused after a pause, so finished chunks are not downloaded again
-                            val t = task ?: Task(file.name, q.url, q.h, null, {}).also { task = it }
-                            t.stop = false; current = t
-                            if (!paused && !cancel) { Engine.fetch(t, t.url, file, 0); break }
-                        } catch (e: Exception) {
-                            if (paused || cancel) continue
-                            file.delete(); failed++; missed.appendLine("${s.artist} - ${s.title}: ${e.message}"); break
+                val targets = songs.mapIndexed { i, s -> File(dir, "%03d - %s.m4a".format(i + 1, clean("${s.artist} - ${s.title}"))) }
+                val tasks = java.util.concurrent.ConcurrentHashMap<Int, Task>()
+                val why = java.util.concurrent.ConcurrentHashMap<Int, String>()
+                val done = java.util.concurrent.atomic.AtomicInteger()
+                var pending = songs.indices.toList()
+                // 4 songs at a time; whatever fails goes round again with a fresh link
+                for (round in 1..4) {
+                    if (pending.isEmpty() || cancel) break
+                    if (round > 1) { note("Dobara try ($round/4): ${pending.size} gaane"); Thread.sleep(3000) }
+                    val queue = java.util.concurrent.ConcurrentLinkedQueue(pending)
+                    val again = java.util.concurrent.ConcurrentLinkedQueue<Int>()
+                    val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
+                    repeat(4) {
+                        pool.execute {
+                            while (!cancel) {
+                                val i = queue.poll() ?: break
+                                while (!cancel) {
+                                    while (paused && !cancel) Thread.sleep(300)
+                                    try {
+                                        val q = resolve(songs[i])
+                                        val t = tasks.getOrPut(i) { Task(targets[i].name, q.url, q.h, null, {}) }
+                                        t.stop = false; running[i] = t
+                                        if (paused || cancel) continue
+                                        Engine.fetch(t, q.url, targets[i], 0, 2)
+                                        index = done.incrementAndGet()
+                                        break
+                                    } catch (e: Exception) {
+                                        if (paused) continue
+                                        why[i] = e.message.orEmpty(); again.add(i); break
+                                    } finally { running.remove(i) }
+                                }
+                            }
                         }
                     }
+                    pool.shutdown()
+                    while (!pool.awaitTermination(700, java.util.concurrent.TimeUnit.MILLISECONDS))
+                        note("${done.get()}/${songs.size} ho gaye  ·  ${running.size} chal rahe" + if (again.size > 0) "  ·  ${again.size} retry honge" else "")
+                    pending = again.toList()
                 }
+                if (cancel) error("Cancel kiya")
+                val failed = pending.size
+                pending.forEach { targets[it].delete(); missed.appendLine("${songs[it].artist} - ${songs[it].title}: ${why[it]}") }
                 check(dir.listFiles().orEmpty().isNotEmpty()) { "Koi gaana download nahi hua" }
                 // the zip says which songs are missing
                 if (missed.isNotEmpty() && songs.size > 1) File(dir, "missing.txt").writeText(missed.toString())
@@ -136,7 +157,7 @@ object Music {
                 Engine.remember(app, out.name, Engine.save(app, out, out.name, mime), mime)
                 note("Downloads me save: ${out.name}" + if (failed > 0) "  ·  $failed gaane nahi mile" else "")
             } catch (e: Exception) { note("Fail: ${e.message}") }
-            finally { dir.deleteRecursively(); busy = false; current = null; Engine.active.decrementAndGet(); Engine.start(app, service) }
+            finally { dir.deleteRecursively(); busy = false; running.clear(); Engine.active.decrementAndGet(); Engine.start(app, service) }
         }
     }
 }

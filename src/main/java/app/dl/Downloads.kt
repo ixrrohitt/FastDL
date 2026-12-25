@@ -55,10 +55,9 @@ fun Activity.musicCard(): JobCard {
     return card
 }
 fun JobCard.showMusic() {
-    val t = Music.current
-    val part = if (t != null && t.total > 0) t.done.get().toFloat() / t.total else 0f
+    val part = Music.running.values.sumOf { t -> if (t.total > 0) t.done.get().toDouble() / t.total else 0.0 }.toFloat()
     update(if (Music.total > 0) (Music.index + part) / Music.total else 0f, !Music.paused, false,
-        (if (Music.paused) "Paused  ·  " else "") + "${minOf(Music.index + 1, Music.total)}/${Music.total}  ·  ${Music.status}")
+        (if (Music.paused) "Paused  ·  " else "") + Music.status)
 }
 
 class DownloadsActivity : Activity() {
