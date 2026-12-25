@@ -17,6 +17,7 @@
   <activity android:name=".BrowserActivity" android:configChanges="orientation|screenSize|keyboardHidden"/>
   <activity android:name=".DownloadsActivity"/>
   <activity android:name=".RoomActivity"/>
+  <activity android:name=".MusicActivity" android:configChanges="orientation|screenSize|keyboardHidden"/>
   <service android:name=".Keep" android:foregroundServiceType="dataSync"/>
  </application>
 </manifest>

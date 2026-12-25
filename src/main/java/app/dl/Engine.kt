@@ -29,7 +29,7 @@ object Engine {
 
     val tasks = CopyOnWriteArrayList<Task>()
 
-    private fun fetch(t: Task, url: String, out: File, part: Int) {
+    fun fetch(t: Task, url: String, out: File, part: Int) {
         if (url.endsWith("#hls")) return Hls.fetch(t, url, out)
         val probe = open(url, t.h, "bytes=0-0")
         val total = if (probe.responseCode == 206) probe.getHeaderField("Content-Range")?.substringAfter('/')?.toLongOrNull() ?: -1L else -1L
@@ -92,10 +92,10 @@ object Engine {
     @Suppress("DEPRECATION")
     fun builder(c: Context) = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(c, "dl") else Notification.Builder(c)
 
-    private fun start(c: Context, i: Intent) { runCatching { if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i) else c.startService(i) } }
+    fun start(c: Context, i: Intent) { runCatching { if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i) else c.startService(i) } }
 
     @Suppress("DEPRECATION")
-    private fun save(c: Context, src: File, name: String, mime: String): Uri {
+    fun save(c: Context, src: File, name: String, mime: String): Uri {
         if (Build.VERSION.SDK_INT >= 29) {
             val cr = c.contentResolver
             val v = ContentValues().apply { put("_display_name", name); put("mime_type", mime); put("is_pending", 1) }

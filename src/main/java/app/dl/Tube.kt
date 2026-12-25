@@ -28,6 +28,12 @@ object Tube : Downloader() {
 
     private fun res(v: VideoStream) = v.resolution.substringBefore('p').toIntOrNull() ?: v.height
 
+    fun search(q: String): List<Song> {
+        val x = ServiceList.YouTube.getSearchExtractor(q, listOf("music_songs"), "")
+        x.fetchPage()
+        return x.initialPage.items.filterIsInstance<StreamInfoItem>().map { Song(it.name, it.uploaderName.orEmpty(), it.duration, it.url) }
+    }
+
     fun info(url: String): Info {
         val s = StreamInfo.getInfo(ServiceList.YouTube, canonical(url))
         val h = mapOf("User-Agent" to UA)

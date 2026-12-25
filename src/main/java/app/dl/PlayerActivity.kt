@@ -62,9 +62,12 @@ class PlayerActivity : Activity() {
         val jump = j.optBoolean("seek")
         if (list.isEmpty() || (!Party.owner && !jump && SystemClock.elapsedRealtime() < quietUntil)) return
         applying = true
-        val drift = Math.abs(p.currentPosition - j.optLong("pos"))
-        // While buffering, a small drift must not trigger another seek, or a slow phone never starts
-        if ((jump && drift > 1500) || drift > 10_000 || (drift > 2000 && p.playbackState != Player.STATE_BUFFERING)) p.seekTo(j.optLong("pos"))
+        val drift = j.optLong("pos") - p.currentPosition
+        val far = Math.abs(drift)
+        val buffering = p.playbackState == Player.STATE_BUFFERING
+        if ((jump && far > 1500) || (!Party.owner && far > 8000 && !buffering)) p.seekTo(j.optLong("pos") + if (j.optBoolean("play")) 700 else 0)
+        // small gaps are closed by playing slightly faster or slower, which never empties the buffer
+        else if (!Party.owner && !buffering) p.setPlaybackSpeed(if (drift > 1200) 1.08f else if (drift < -1200) 0.93f else 1f)
         p.playWhenReady = j.optBoolean("play")
         applying = false
         if (Party.owner) publish(jump)
@@ -84,7 +87,9 @@ class PlayerActivity : Activity() {
             val info = file?.let { Info("video", listOf(it), "", "") }
                 ?: runCatching { Fetch.load(applicationContext, link).get() }.getOrNull()
                 ?: Info("video", listOf(Q("Stream", link, null, "mp4", emptyMap())), "", "")
-            runOnUiThread { if (!isDestroyed && loading == link) { list = info.list; page = link; audio = null; play(0, Party.last?.optLong("pos") ?: 0) } }
+            runOnUiThread { if (!isDestroyed && loading == link) { list = info.list; page = link; audio = null
+                val light = info.list.indexOfFirst { q -> (Regex("(\\d+)p").find(q.label)?.groupValues?.get(1)?.toInt() ?: 9999) <= 480 }
+                play(maxOf(light, 0), Party.last?.optLong("pos") ?: 0) } }
         }.start()
     }
 
@@ -93,7 +98,7 @@ class PlayerActivity : Activity() {
         val joining = Party.active && !Party.owner
         if (list.isEmpty() && !joining) return finish()
         p = ExoPlayer.Builder(this).setLoadControl(androidx.media3.exoplayer.DefaultLoadControl.Builder()
-            .setBufferDurationsMs(50_000, 180_000, 1_000, 2_000).setBackBuffer(30_000, true).build()).build()
+            .setBufferDurationsMs(50_000, 180_000, if (Party.active && !Party.owner) 2_500 else 1_000, if (Party.active && !Party.owner) 5_000 else 2_000).setBackBuffer(30_000, true).build()).build()
         p.addListener(object : Player.Listener {
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) { if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) command() }
             override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) { if (reason == Player.DISCONTINUITY_REASON_SEEK) command(true) }

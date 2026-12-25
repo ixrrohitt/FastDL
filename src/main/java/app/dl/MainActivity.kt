@@ -23,7 +23,7 @@ class MainActivity : Activity() {
                 addView(pill("Paste", "#FFFDF7") {
                     link.setText(getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.coerceToText(context) ?: "")
                 }, cell(1f))
-                addView(pill("Fetch video", "#FFD6A5") {
+                addView(pill("Fetch", "#FFD6A5") {
                     val u = Regex("https?://\\S+").find(link.text)?.value
                     if (u == null) link.error = "Sahi link daalo" else Fetch.run(this@MainActivity, u)
                 }, cell(2f))
@@ -37,6 +37,7 @@ class MainActivity : Activity() {
             addView(tile("Watch party", "Room join karo", R.drawable.ic_party, "#FFD6A5") { partyMenu() }, cell())
             addView(tile("Update", "Version ${BuildConfig.VERSION_CODE}", R.drawable.ic_update, "#FFFDF7") { checkUpdate(true) }, cell())
         }, gap())
+        page.addView(tile("Music", "Spotify playlist aur song search", R.drawable.ic_down, "#BDE0FE") { startActivity(Intent(this, MusicActivity::class.java)) }, gap())
         for (i in 0 until page.childCount) page.getChildAt(i).rise(i)
         setContentView(ScrollView(this).apply { addView(page); setBackgroundColor(PAPER); fitsSystemWindows = true })
         intent.getStringExtra(Intent.EXTRA_TEXT)?.let { t -> Regex("https?://\\S+").find(t)?.let { link.setText(it.value); Fetch.run(this, it.value) } }

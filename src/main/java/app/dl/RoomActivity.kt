@@ -9,6 +9,7 @@ import android.os.*
 import android.widget.*
 
 class RoomActivity : Activity() {
+    companion object { private var opened = "" }
     private val tick = Handler(Looper.getMainLooper())
     private var shown = ""
     private var current: ScrollView? = null
@@ -33,6 +34,12 @@ class RoomActivity : Activity() {
             return
         }
         val state = listOf(Party.code, Party.connected, Party.approved, Party.members, Party.pending, Party.guestControl, Party.autoApprove).toString()
+        val link = Party.last?.optString("page").orEmpty()
+        val key = Party.code + link
+        if (!Party.owner && Party.approved && link.isNotEmpty() && key != opened) {
+            opened = key; PlayerActivity.list = emptyList(); PlayerActivity.page = ""
+            startActivity(Intent(this, PlayerActivity::class.java))
+        }
         if (state == shown) return
         val first = shown.isEmpty()
         shown = state
