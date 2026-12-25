@@ -20,6 +20,7 @@ class PlayerActivity : Activity() {
     private var audio: String? = null
     private var applying = false
     private var retries = 0
+    private var warned = -1
     private var quietUntil = 0L
     private var loading = ""
     private val beat = Handler(Looper.getMainLooper())
@@ -27,7 +28,8 @@ class PlayerActivity : Activity() {
     private fun source(q: Q): MediaSource {
         val http = DefaultHttpDataSource.Factory().setDefaultRequestProperties(q.h).setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15_000).setReadTimeoutMs(20_000)
-        val f = DefaultMediaSourceFactory(androidx.media3.datasource.DefaultDataSource.Factory(this, androidx.media3.datasource.DataSource.Factory { Chunked(http.createDataSource()) }))
+        val f = DefaultMediaSourceFactory(androidx.media3.datasource.DefaultDataSource.Factory(this, androidx.media3.datasource.DataSource.Factory { Chunked(http.createDataSource()) }),
+            androidx.media3.extractor.DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true))
         val type = when (q.ext) { "m3u8" -> MimeTypes.APPLICATION_M3U8; "mpd" -> MimeTypes.APPLICATION_MPD; else -> null }
         val v = f.createMediaSource(MediaItem.Builder().setUri(q.url).setMimeType(type).build())
         val a = if (q.audio == null) null else audio ?: q.audio.substringBefore('\n').substringAfter('\t')
@@ -36,19 +38,19 @@ class PlayerActivity : Activity() {
     private fun play(i: Int, at: Long) { applying = true; retries = 0; index = i; p.setMediaSource(source(list[i]), at); p.prepare(); p.play(); applying = false }
     private fun toast(t: String) = Toast.makeText(this, t, Toast.LENGTH_LONG).show()
 
-    private fun publish() {
+    private fun publish(seek: Boolean = false) {
         if (!Party.owner) return
         val j = JSONObject().put("page", if (page.startsWith("content:")) Share.serve(this, page) else page).put("pos", p.currentPosition).put("play", p.playWhenReady)
         val q = list.getOrNull(index)
         if (q != null && q.audio == null && page.startsWith("http") && listOf("youtu", "instagram.", "facebook.").none { it in page })
             j.put("media", q.url).put("ext", q.ext).put("ua", q.h["User-Agent"].orEmpty()).put("ref", q.h["Referer"].orEmpty())
-        Party.send(j)
+        Party.send(j.put("seek", seek))
     }
-    private fun command() {
+    private fun command(seek: Boolean = false) {
         if (applying || !Party.active) return
-        if (Party.owner) return publish()
-        quietUntil = SystemClock.elapsedRealtime() + 2000
-        Party.send(JSONObject().put("pos", p.currentPosition).put("play", p.playWhenReady))
+        if (Party.owner) return publish(seek)
+        quietUntil = SystemClock.elapsedRealtime() + 3000
+        Party.send(JSONObject().put("pos", p.currentPosition).put("play", p.playWhenReady).put("seek", seek))
     }
 
     private fun receive(j: JSONObject) {
@@ -57,14 +59,15 @@ class PlayerActivity : Activity() {
         if (Party.owner && j.optBoolean("hello")) { toast("$who room me aa gaya"); return publish() }
         if (Party.owner && p.playWhenReady != j.optBoolean("play")) toast("$who ne ${if (j.optBoolean("play")) "play" else "pause"} kiya")
         if (!Party.owner && link.isNotEmpty() && link != page) return open(link)
-        if (list.isEmpty() || (!Party.owner && SystemClock.elapsedRealtime() < quietUntil)) return
+        val jump = j.optBoolean("seek")
+        if (list.isEmpty() || (!Party.owner && !jump && SystemClock.elapsedRealtime() < quietUntil)) return
         applying = true
         val drift = Math.abs(p.currentPosition - j.optLong("pos"))
         // While buffering, a small drift must not trigger another seek, or a slow phone never starts
-        if (drift > 10_000 || (drift > 2000 && p.playbackState != Player.STATE_BUFFERING)) p.seekTo(j.optLong("pos"))
+        if ((jump && drift > 1500) || drift > 10_000 || (drift > 2000 && p.playbackState != Player.STATE_BUFFERING)) p.seekTo(j.optLong("pos"))
         p.playWhenReady = j.optBoolean("play")
         applying = false
-        if (Party.owner) publish()
+        if (Party.owner) publish(jump)
     }
 
     private fun open(link: String) {
@@ -91,10 +94,14 @@ class PlayerActivity : Activity() {
         if (list.isEmpty() && !joining) return finish()
         p = ExoPlayer.Builder(this).setLoadControl(androidx.media3.exoplayer.DefaultLoadControl.Builder()
             .setBufferDurationsMs(50_000, 180_000, 1_000, 2_000).setBackBuffer(30_000, true).build()).build()
-        p.setSeekParameters(androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC)
         p.addListener(object : Player.Listener {
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) { if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) command() }
-            override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) { if (reason == Player.DISCONTINUITY_REASON_SEEK) command() }
+            override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) { if (reason == Player.DISCONTINUITY_REASON_SEEK) command(true) }
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_READY && !p.isCurrentMediaItemSeekable && !p.isCurrentMediaItemLive && warned != index) {
+                    warned = index; toast("Is link ka server aage-peeche karne nahi deta. Dusri quality try karo ya download karke dekho")
+                }
+            }
             override fun onPlayerError(error: PlaybackException) {
                 // one silent retry from the same spot, then show the real reason
                 if (retries++ < 1) { p.prepare(); return }
