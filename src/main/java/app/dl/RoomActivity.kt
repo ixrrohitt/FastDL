@@ -9,7 +9,6 @@ import android.os.*
 import android.widget.*
 
 class RoomActivity : Activity() {
-    companion object { private var opened = "" }
     private val tick = Handler(Looper.getMainLooper())
     private var shown = ""
     private var current: ScrollView? = null
@@ -33,13 +32,7 @@ class RoomActivity : Activity() {
             setContentView(ScrollView(this).apply { addView(page); setBackgroundColor(PAPER); fitsSystemWindows = true })
             return
         }
-        val state = listOf(Party.code, Party.connected, Party.approved, Party.members, Party.pending, Party.guestControl, Party.autoApprove).toString()
-        val link = Party.last?.optString("page").orEmpty()
-        val key = Party.code + link
-        if (!Party.owner && Party.approved && link.isNotEmpty() && key != opened) {
-            opened = key; PlayerActivity.list = emptyList(); PlayerActivity.page = ""
-            startActivity(Intent(this, PlayerActivity::class.java))
-        }
+        val state = listOf(Party.code, Party.connected, Party.approved, Party.members, Party.pending, Party.guestControl, Party.autoApprove, Party.opened).toString()
         if (state == shown) return
         val first = shown.isEmpty()
         shown = state
@@ -117,7 +110,10 @@ class RoomActivity : Activity() {
             toggle("Guest control", "Dost play, pause aur seek kar sakein", Party.guestControl) { Party.guestControl = it; Party.publish() }
             toggle("Auto approve", "Code wale bina pooche andar aayein", Party.autoApprove) { Party.autoApprove = it }
             page.addView(text("Advanced: apna public link", 13f).apply { gravity = Gravity.CENTER; alpha = .6f; setPadding(0, dp(12), 0, dp(4)); setOnClickListener { askPublic() } }, gap())
-        } else if (Party.approved) page.addView(pill("▶  Video dekho", "#FFD6A5") { PlayerActivity.list = emptyList(); PlayerActivity.page = ""; startActivity(Intent(this, PlayerActivity::class.java)) }, gap())
+        } else if (Party.approved) page.addView(text(if (Party.opened.isEmpty()) "Host video chalayega to yahan apne aap khulegi" else "Wapas video par jao ›", 14f).apply {
+            gravity = Gravity.CENTER; alpha = .7f; setPadding(0, dp(12), 0, dp(12))
+            if (Party.opened.isNotEmpty()) setOnClickListener { PlayerActivity.list = emptyList(); PlayerActivity.page = ""; startActivity(Intent(this@RoomActivity, PlayerActivity::class.java)) }
+        }, gap())
 
         page.addView(text(if (host) "Room band karo" else "Room chhodo", 15f, true).apply {
             gravity = Gravity.CENTER; setTextColor(Color.parseColor("#FF6B7A")); setPadding(0, dp(14), 0, dp(14))

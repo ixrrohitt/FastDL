@@ -16,6 +16,8 @@ object Party {
     private var video = JSONObject()
     private var session = 0
     var error = ""
+    var screen: android.app.Activity? = null
+    var opened = ""
     var code = ""; var owner = false; var name = "Dost"
     var connected = false; var approved = false; var autoApprove = false; var guestControl = true
     val members = LinkedHashMap<String, String>()
@@ -79,7 +81,17 @@ object Party {
             members.clear()
             j.optJSONObject("in")?.let { o -> o.keys().forEach { members[it] = o.getString(it) } }
             guestControl = j.optBoolean("control", true)
-            if (approved) { last = j; onMessage?.invoke(j) }
+            if (!approved) return
+            last = j
+            val link = j.optString("page")
+            if (link.isEmpty()) opened = ""
+            val player = onMessage
+            val here = screen
+            if (player != null) { if (link.isNotEmpty()) opened = link; player(j) }
+            else if (link.isNotEmpty() && link != opened && here != null) {
+                opened = link; PlayerActivity.list = emptyList(); PlayerActivity.page = ""
+                here.startActivity(android.content.Intent(here, PlayerActivity::class.java))
+            }
         }
     }
 
@@ -106,7 +118,7 @@ object Party {
     fun leave() {
         val c = client; val wasOwner = owner; val room = code
         if (c != null && !wasOwner) push(JSONObject().put("bye", true))
-        session++; client = null; code = ""; owner = false; connected = false; approved = false; last = null; video = JSONObject()
+        session++; opened = ""; client = null; code = ""; owner = false; connected = false; approved = false; last = null; video = JSONObject()
         members.clear(); pending.clear(); removed.clear()
         io.execute { runCatching { if (wasOwner) c?.publish("fastdl/$room/state", ByteArray(0), 0, true); c?.disconnect() } }
     }

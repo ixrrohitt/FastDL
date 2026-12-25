@@ -20,6 +20,9 @@ class PlayerActivity : Activity() {
     private var audio: String? = null
     private var applying = false
     private var retries = 0
+    private var started = false
+    private var calmUntil = 0L
+    private val stalls = mutableListOf<Long>()
     private var refreshed = 0
     private var warned = -1
     private var quietUntil = 0L
@@ -36,7 +39,7 @@ class PlayerActivity : Activity() {
         val a = if (q.audio == null) null else audio ?: q.audio.substringBefore('\n').substringAfter('\t')
         return if (a == null) v else MergingMediaSource(v, f.createMediaSource(MediaItem.fromUri(a)))
     }
-    private fun play(i: Int, at: Long) { applying = true; retries = 0; index = i; p.setMediaSource(source(list[i]), at); p.prepare(); p.play(); applying = false }
+    private fun play(i: Int, at: Long) { applying = true; retries = 0; index = i; started = false; stalls.clear(); p.setMediaSource(source(list[i]), at); p.prepare(); p.play(); applying = false }
     private fun toast(t: String) = Toast.makeText(this, t, Toast.LENGTH_LONG).show()
 
     private fun publish(seek: Boolean = false) {
@@ -60,6 +63,7 @@ class PlayerActivity : Activity() {
         if (Party.owner && j.optBoolean("hello")) { toast("$who room me aa gaya"); return publish() }
         if (Party.owner && p.playWhenReady != j.optBoolean("play")) toast("$who ne ${if (j.optBoolean("play")) "play" else "pause"} kiya")
         if (!Party.owner && link.isNotEmpty() && link != page) return open(link)
+        if (!Party.owner && j.optBoolean("closed")) { toast("Host ne video band kar di"); return finish() }
         val jump = j.optBoolean("seek")
         if (list.isEmpty() || (!Party.owner && !jump && SystemClock.elapsedRealtime() < quietUntil)) return
         applying = true
@@ -92,6 +96,15 @@ class PlayerActivity : Activity() {
         }.start()
     }
 
+    private fun lowerQuality() {
+        fun height(q: Q) = Regex("(\\d+)p").find(q.label)?.groupValues?.get(1)?.toInt()
+        val now = list.getOrNull(index)?.let { height(it) } ?: return
+        val next = list.indices.filter { (height(list[it]) ?: 9999) < now }.maxByOrNull { height(list[it])!! } ?: return
+        stalls.clear(); toast("Net dheema hai, ${height(list[next])}p par ja rahe hain")
+        val at = p.currentPosition
+        beat.post { play(next, at) }
+    }
+
     private fun open(link: String) {
         if (loading == link) return
         loading = link; toast("Room ka video load ho raha hai…")
@@ -120,8 +133,14 @@ class PlayerActivity : Activity() {
             .setBufferDurationsMs(50_000, 180_000, if (Party.active && !Party.owner) 2_500 else 1_000, if (Party.active && !Party.owner) 5_000 else 2_000).setBackBuffer(30_000, true).build()).build()
         p.addListener(object : Player.Listener {
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) { if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) command() }
-            override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) { if (reason == Player.DISCONTINUITY_REASON_SEEK) command(true) }
+            override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) { if (reason == Player.DISCONTINUITY_REASON_SEEK) { calmUntil = SystemClock.elapsedRealtime() + 6000; command(true) } }
             override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_READY) started = true
+                if (state == Player.STATE_BUFFERING && started && SystemClock.elapsedRealtime() > calmUntil) {
+                    val now = SystemClock.elapsedRealtime()
+                    stalls.add(now); stalls.removeAll { now - it > 60_000 }
+                    if (stalls.size >= 3) lowerQuality()
+                }
                 if (state == Player.STATE_READY && !p.isCurrentMediaItemSeekable && !p.isCurrentMediaItemLive && warned != index) {
                     warned = index; toast("Is link ka server aage-peeche karne nahi deta. Dusri quality try karo ya download karke dekho")
                 }
@@ -187,6 +206,7 @@ class PlayerActivity : Activity() {
     }
     override fun onStop() { super.onStop(); if (::p.isInitialized) { applying = true; p.pause(); applying = false } }
     override fun onDestroy() {
+        if (Party.owner && isFinishing) Party.send(JSONObject().put("page", "").put("closed", true))
         beat.removeCallbacksAndMessages(null); Party.onMessage = null; Share.stop()
         if (::p.isInitialized) p.release()
         super.onDestroy()

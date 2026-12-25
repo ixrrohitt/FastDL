@@ -100,7 +100,7 @@ class DownloadsActivity : Activity() {
                 val done = t.done.get()
                 val speed = (done - last).coerceAtLeast(0) * 2; last = done
                 val left = if (speed > 0 && t.total > done) "  ·  ${(t.total - done) / speed}s" else ""
-                card.update(if (t.total > 0) done.toFloat() / t.total else 0f, t.running, t.total <= 0 || t.state == "Merging",
+                card.update(if (t.total > 0) done.toFloat() / t.total else 0f, t.running, t.total <= 0,
                     if (t.state == "Downloading") "%.1f / %.1f MB  ·  %.1f MB/s".format(done / 1048576.0, t.total.coerceAtLeast(0) / 1048576.0, speed / 1048576.0) + left else t.state)
             }
         }

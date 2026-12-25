@@ -130,23 +130,28 @@ object Engine {
         return androidx.core.content.FileProvider.getUriForFile(c, "${c.packageName}.files", f)
     }
 
-    private fun mux(video: File, audios: List<Pair<String, File>>, out: File, webm: Boolean) {
+    private fun mux(t: Task, video: File, audios: List<Pair<String, File>>, out: File, webm: Boolean) {
         val m = MediaMuxer(out.path, if (webm) MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM else MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
         val src = (listOf(video) + audios.map { it.second }).map { f -> MediaExtractor().apply { setDataSource(f.path); selectTrack(0) } }
         try {
             val ids = src.mapIndexed { k, x -> m.addTrack(x.getTrackFormat(0).also { if (k > 0 && audios[k - 1].first.isNotEmpty()) it.setString(MediaFormat.KEY_LANGUAGE, audios[k - 1].first.take(3).lowercase()) }) }
             m.start()
-            val buf = ByteBuffer.allocate(8 shl 20)
+            val buf = ByteBuffer.allocateDirect(8 shl 20)
             val info = MediaCodec.BufferInfo()
-            src.forEachIndexed { k, x ->
-                while (true) {
-                    val n = x.readSampleData(buf, 0)
-                    if (n < 0) break
+            t.done.set(0); t.total = video.length() + audios.sumOf { it.second.length() }
+            val left = src.indices.toMutableList()
+            while (left.isNotEmpty()) {
+                check(!t.stop) { "Paused" }
+                val k = left.minByOrNull { src[it].sampleTime }!!
+                val x = src[k]
+                val n = x.readSampleData(buf, 0)
+                if (n >= 0) {
                     val key = if (x.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
                     info.set(0, n, x.sampleTime, key)
                     m.writeSampleData(ids[k], buf, info)
-                    x.advance()
+                    t.done.addAndGet(n.toLong())
                 }
+                if (n < 0 || !x.advance()) left.remove(k)
             }
             m.stop()
         } finally { src.forEach { it.release() }; m.release() }
@@ -221,7 +226,7 @@ object Engine {
                 if (t.audio != null) {
                     val tracks = t.audio.split('\n').mapIndexed { n, x -> get(x.substringAfter('\t'), f[n + 1], n + 1); x.substringBefore('\t', "") to f[n + 1] }
                     t.state = "Merging"
-                    mux(f[0], tracks, f[10], t.name.endsWith(".webm")); result = f[10]
+                    mux(t, f[0], tracks, f[10], t.name.endsWith(".webm")); result = f[10]
                 }
                 val mime = if (t.name.endsWith(".apk")) "application/vnd.android.package-archive"
                     else if (t.name.endsWith(".ts")) "video/mp2t" else MimeTypeMap.getSingleton().getMimeTypeFromExtension(t.name.substringAfterLast('.').lowercase()) ?: "application/octet-stream"
@@ -261,6 +266,15 @@ class App : Application() {
         super.onCreate()
         if (Build.VERSION.SDK_INT >= 26) getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("dl", "Downloads", NotificationManager.IMPORTANCE_LOW))
         Engine.restore(this)
+        registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
+            override fun onActivityResumed(a: Activity) { Party.screen = a }
+            override fun onActivityPaused(a: Activity) { if (Party.screen === a) Party.screen = null }
+            override fun onActivityCreated(a: Activity, s: Bundle?) {}
+            override fun onActivityStarted(a: Activity) {}
+            override fun onActivityStopped(a: Activity) {}
+            override fun onActivitySaveInstanceState(a: Activity, s: Bundle) {}
+            override fun onActivityDestroyed(a: Activity) {}
+        })
     }
 }
 
