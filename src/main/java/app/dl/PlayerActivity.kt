@@ -19,18 +19,21 @@ class PlayerActivity : Activity() {
     private var index = 0
     private var audio: String? = null
     private var applying = false
+    private var retries = 0
     private var quietUntil = 0L
     private var loading = ""
     private val beat = Handler(Looper.getMainLooper())
 
     private fun source(q: Q): MediaSource {
-        val f = DefaultMediaSourceFactory(androidx.media3.datasource.DefaultDataSource.Factory(this, DefaultHttpDataSource.Factory().setDefaultRequestProperties(q.h).setAllowCrossProtocolRedirects(true)))
+        val http = DefaultHttpDataSource.Factory().setDefaultRequestProperties(q.h).setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(15_000).setReadTimeoutMs(20_000)
+        val f = DefaultMediaSourceFactory(androidx.media3.datasource.DefaultDataSource.Factory(this, androidx.media3.datasource.DataSource.Factory { Chunked(http.createDataSource()) }))
         val type = when (q.ext) { "m3u8" -> MimeTypes.APPLICATION_M3U8; "mpd" -> MimeTypes.APPLICATION_MPD; else -> null }
         val v = f.createMediaSource(MediaItem.Builder().setUri(q.url).setMimeType(type).build())
         val a = if (q.audio == null) null else audio ?: q.audio.substringBefore('\n').substringAfter('\t')
         return if (a == null) v else MergingMediaSource(v, f.createMediaSource(MediaItem.fromUri(a)))
     }
-    private fun play(i: Int, at: Long) { applying = true; index = i; p.setMediaSource(source(list[i]), at); p.prepare(); p.play(); applying = false }
+    private fun play(i: Int, at: Long) { applying = true; retries = 0; index = i; p.setMediaSource(source(list[i]), at); p.prepare(); p.play(); applying = false }
     private fun toast(t: String) = Toast.makeText(this, t, Toast.LENGTH_LONG).show()
 
     private fun publish() {
@@ -88,10 +91,20 @@ class PlayerActivity : Activity() {
         if (list.isEmpty() && !joining) return finish()
         p = ExoPlayer.Builder(this).setLoadControl(androidx.media3.exoplayer.DefaultLoadControl.Builder()
             .setBufferDurationsMs(50_000, 180_000, 1_000, 2_000).setBackBuffer(30_000, true).build()).build()
+        p.setSeekParameters(androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC)
         p.addListener(object : Player.Listener {
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) { if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) command() }
             override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) { if (reason == Player.DISCONTINUITY_REASON_SEEK) command() }
-            override fun onPlayerError(error: PlaybackException) { toast("Play nahi hua: ${error.errorCodeName}") }
+            override fun onPlayerError(error: PlaybackException) {
+                // one silent retry from the same spot, then show the real reason
+                if (retries++ < 1) { p.prepare(); return }
+                var cause: Throwable? = error
+                val why = StringBuilder(error.errorCodeName)
+                while (cause?.cause != null) { cause = cause.cause; why.append("\n").append(cause?.javaClass?.simpleName).append(": ").append(cause?.message?.take(200)) }
+                if (!isFinishing) AlertDialog.Builder(this@PlayerActivity).setTitle("Play nahi hua").setMessage(why)
+                    .setPositiveButton("Dobara try") { _, _ -> retries = 0; p.prepare() }
+                    .setNeutralButton("Error copy") { _, _ -> copy(why.toString()) }.setNegativeButton("Band karo", null).show()
+            }
         })
         val view = PlayerView(this).apply {
             player = p; keepScreenOn = true
