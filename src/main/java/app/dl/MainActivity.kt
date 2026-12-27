@@ -38,6 +38,9 @@ class MainActivity : Activity() {
             addView(tile("Update", "Version ${BuildConfig.VERSION_CODE}", R.drawable.ic_update, "#FFFDF7") { checkUpdate(true) }, cell())
         }, gap())
         page.addView(tile("Music", "Spotify playlist aur song search", R.drawable.ic_down, "#BDE0FE") { startActivity(Intent(this, MusicActivity::class.java)) }, gap())
+        page.addView(tile("Sender", "File bhejo ya lo", R.drawable.ic_send, "#CAFFBF") { startActivity(Intent(this, SendActivity::class.java)) }, gap())
+        // opened from the "FastDL app me kholo" button on a sender's web page
+        intent.data?.getQueryParameter("u")?.let { Send.receive(this, it) }
         for (i in 0 until page.childCount) page.getChildAt(i).rise(i)
         setContentView(ScrollView(this).apply { addView(page); setBackgroundColor(PAPER); fitsSystemWindows = true })
         intent.getStringExtra(Intent.EXTRA_TEXT)?.let { t -> Regex("https?://\\S+").find(t)?.let { link.setText(it.value); Fetch.run(this, it.value) } }

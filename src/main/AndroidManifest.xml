@@ -8,6 +8,7 @@
  <application android:name=".App" android:allowBackup="false" android:label="FastDL" android:icon="@drawable/logo" android:usesCleartextTraffic="true" android:extractNativeLibs="true" android:theme="@style/App">
   <activity android:name=".MainActivity" android:theme="@style/Splash" android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden">
    <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+   <intent-filter><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.DEFAULT"/><category android:name="android.intent.category.BROWSABLE"/><data android:scheme="fastdl" android:host="get"/></intent-filter>
    <intent-filter><action android:name="android.intent.action.SEND"/><category android:name="android.intent.category.DEFAULT"/><data android:mimeType="text/plain"/></intent-filter>
   </activity>
   <activity android:name=".PlayerActivity" android:configChanges="orientation|screenSize|keyboardHidden"/>
@@ -18,6 +19,7 @@
   <activity android:name=".DownloadsActivity"/>
   <activity android:name=".RoomActivity"/>
   <activity android:name=".MusicActivity" android:configChanges="orientation|screenSize|keyboardHidden"/>
+  <activity android:name=".SendActivity" android:configChanges="orientation|screenSize|keyboardHidden"/>
   <service android:name=".Keep" android:foregroundServiceType="dataSync"/>
  </application>
 </manifest>
