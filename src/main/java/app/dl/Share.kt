@@ -30,9 +30,10 @@ object Share {
         val port = server!!.localPort
         val manual = c.getSharedPreferences("party", 0).getString("public", "").orEmpty()
         if (manual.isNotEmpty()) return manual + path
-        Tunnel.start(c.applicationContext, port)
-        Tunnel.url?.let { return it + path }
-        if (Tunnel.alive && System.currentTimeMillis() - started < 30_000) return ""
+        val free = !(Send.running && Send.far)
+        if (free) Tunnel.start(c.applicationContext, port)
+        if (free) Tunnel.url?.let { return it + path }
+        if (free && Tunnel.alive && System.currentTimeMillis() - started < 30_000) return ""
         val ip = NetworkInterface.getNetworkInterfaces().toList()
             .filter { n -> n.isUp && listOf("wlan", "swlan", "ap").any { n.name.startsWith(it) } }
             .flatMap { it.inetAddresses.toList() }.firstOrNull { it is Inet4Address && it.isSiteLocalAddress }?.hostAddress ?: return ""
@@ -67,5 +68,5 @@ object Share {
         }
     }
 
-    fun stop() { runCatching { server?.close() }; server = null; file = ""; Tunnel.stop() }
+    fun stop() { val had = server != null; runCatching { server?.close() }; server = null; file = ""; if (had && !(Send.running && Send.far)) Tunnel.stop() }
 }

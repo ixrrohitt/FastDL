@@ -1,0 +1,61 @@
+<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>FastDL</title>
+<style>body{background:#0B0D12;color:#ECEEF3;font-family:system-ui,sans-serif;max-width:480px;margin:auto;padding:20px}
+.c{background:#171A27;border-radius:18px;padding:16px;margin:12px 0;word-break:break-all}button,a.b{display:block;width:100%;box-sizing:border-box;border:0;border-radius:14px;padding:14px;margin-top:10px;background:#6A5CFF;color:#fff;font:600 15px system-ui;text-align:center;text-decoration:none}
+progress{width:100%;height:10px;accent-color:#6A5CFF}small{opacity:.7}</style>
+<h2>Tumhare liye files</h2><a class=b id=app>FastDL app me kholo (sabse tez)</a><div id=list>Load ho raha hai…</div>
+<script>
+const base=location.pathname.replace(/\/$/,''),$=(t,p,x)=>{const e=document.createElement(t);Object.assign(e,x||{});p&&p.append(e);return e},mb=n=>(n/1048576).toFixed(1)+' MB';
+app.href='fastdl://get?u='+encodeURIComponent(location.href);
+async function turbo(url,name,size,ui){
+  // destination: a file the user picks, else private browser storage; data goes to disk, not RAM
+  let handle,picked=false,dir;
+  if(window.showSaveFilePicker){try{handle=await showSaveFilePicker({suggestedName:name});picked=true}catch(e){if(e.name==='AbortError')throw e}}
+  if(!handle){dir=await navigator.storage.getDirectory();handle=await dir.getFileHandle('fdl-'+name,{create:true})}
+  const out=await handle.createWritable();
+  const P=Math.min(8<<20,Math.max(1<<20,Math.ceil(size/32))),n=Math.ceil(size/P),done=new Set(),busy=new Map();
+  let next=0,got=0,last=0,write=Promise.resolve(),failed=null;
+  const timer=setInterval(()=>{ui.bar.value=got/size;ui.info.textContent=mb(got)+' / '+mb(size)+'  ·  '+mb(Math.max(0,got-last))+'/s';last=got},1000);
+  async function worker(){
+    while(!failed&&done.size<n){
+      // new pieces first; afterwards a free channel also tries the slowest unfinished one
+      let i=next<n?next++:[...busy].filter(([k,v])=>v.length<2).map(([k])=>k)[0];
+      if(i===undefined){await new Promise(r=>setTimeout(r,200));continue}
+      const stop=new AbortController();busy.set(i,[...(busy.get(i)||[]),stop]);
+      const from=i*P,to=Math.min(size,from+P)-1;
+      for(let t=0;!done.has(i)&&!failed;t++){
+        try{
+          const r=await fetch(url,{headers:{Range:`bytes=${from}-${to}`},cache:'no-store',signal:AbortSignal.any?AbortSignal.any([stop.signal,AbortSignal.timeout(90000)]):stop.signal});
+          if(r.status!==206)throw new Error('HTTP '+r.status);
+          const data=await r.arrayBuffer();
+          if(data.byteLength!==to-from+1)throw new Error('adhoora piece');
+          if(done.has(i))break;
+          done.add(i);got+=data.byteLength;
+          write=write.then(()=>out.write({type:'write',position:from,data}));await write;
+          busy.get(i).forEach(c=>c!==stop&&c.abort());
+        }catch(e){if(done.has(i))break;if(t>8||e.name==='QuotaExceededError')failed=e;else await new Promise(r=>setTimeout(r,Math.min(500*(t+1),4000)))}
+      }
+      busy.delete(i);
+    }
+  }
+  try{
+    await Promise.all(Array.from({length:6},worker));
+    if(failed)throw failed;
+    await out.close();
+  }catch(e){await out.abort().catch(()=>{});throw e}finally{clearInterval(timer)}
+  ui.bar.value=1;
+  if(picked){ui.info.textContent='Save ho gayi ✓';return}
+  const a=$('a',ui.box,{className:'b',textContent:'Phone me save karo',href:URL.createObjectURL(await handle.getFile()),download:name});
+  ui.info.textContent='Poori aa gayi ✓';a.click();
+}
+(async()=>{
+  const files=await (await fetch(base+'/list')).json();list.textContent='';
+  if(navigator.storage&&navigator.storage.getDirectory){const d=await navigator.storage.getDirectory().catch(()=>0);if(d&&d.keys)for await(const k of d.keys())if(k.startsWith('fdl-'))await d.removeEntry(k).catch(()=>{})}
+  files.forEach((f,i)=>{
+    const url=base+'/f/'+i,box=$('div',list,{className:'c'});$('b',box,{textContent:f.name});$('br',box);$('small',box,{textContent:mb(f.size)});
+    const plain=()=>$('a',box,{className:'b',textContent:'Seedha browser download',href:url,download:f.name});
+    if(!(window.isSecureContext&&navigator.storage&&navigator.storage.getDirectory&&window.FileSystemFileHandle&&FileSystemFileHandle.prototype.createWritable)){plain();return}
+    const btn=$('button',box,{textContent:'Fast download'}),ui={box,bar:$('progress',box,{value:0,max:1}),info:$('small',box)};
+    btn.onclick=async()=>{btn.disabled=true;ui.info.textContent='Shuru…';try{await turbo(url,f.name,f.size,ui);btn.remove()}catch(e){btn.disabled=false;ui.info.textContent='Ruk gaya: '+e.message;plain()}}
+  });
+})().catch(()=>list.textContent='Sender se connect nahi hua. Uska app khula hai?');
+</script>

@@ -21,6 +21,7 @@ object Send {
     var code = ""; var far = false
     val sent = AtomicLong()
     val running get() = server != null
+    fun reconnect(c: Context) { server?.let { Tunnel.start(c.applicationContext, it.localPort) } }
     val total get() = items.sumOf { it.size }
     val names get() = items.joinToString("\n") { it.name }
     val link get() = Tunnel.url?.let { "$it/s/$token" }
@@ -65,6 +66,7 @@ object Send {
 
     private fun answer(c: Context, s: Socket) {
         s.soTimeout = 30000
+        s.tcpNoDelay = true; s.sendBufferSize = 1 shl 20
         val input = s.getInputStream().bufferedReader()
         val path = input.readLine()?.split(' ')?.getOrNull(1)?.substringBefore('?') ?: return
         var range: MatchResult? = null
@@ -89,12 +91,8 @@ object Send {
             val body = JSONArray(items.map { JSONObject().put("name", it.name).put("size", it.size) }).toString().toByteArray()
             head("200 OK", "application/json", body.size.toLong()); out.write(body)
         } else if (path == base) {
-            val rows = items.mapIndexed { i, it -> "<a class=f href='$base/f/$i'>⬇ ${android.text.TextUtils.htmlEncode(it.name)} <small>${it.size / 1048576} MB</small></a>" }.joinToString("")
-            val body = ("<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>FastDL</title>" +
-                "<style>body{background:#0B0D12;color:#eee;font-family:sans-serif;max-width:480px;margin:auto;padding:20px}a{display:block;padding:16px;margin:10px 0;border-radius:16px;background:#171A27;color:#eee;text-decoration:none;word-break:break-all}a.app{background:#6A5CFF;text-align:center}</style>" +
-                "<h2>Tumhare liye files</h2><a class=app id=o href='#'>FastDL app me kholo</a><p>ya browser me download karo:</p>$rows" +
-                "<script>o.href='fastdl://get?u='+encodeURIComponent(location.href)</script>").toByteArray()
-            head("200 OK", "text/html; charset=utf-8", body.size.toLong()); out.write(body)
+            val body = c.assets.open("receive.html").use { it.readBytes() }
+            head("200 OK", "text/html; charset=utf-8", body.size.toLong(), "Cache-Control: no-store\r\n"); out.write(body)
         } else head("404 Not Found", "text/plain", 0)
     }
 
@@ -145,7 +143,7 @@ class SendActivity : Activity() {
         super.onResume(); shown = ""
         tick.post(object : Runnable {
             override fun run() {
-                val state = "${Send.running} ${Send.code} ${Send.link}"
+                val state = "${Send.running} ${Send.code} ${Send.link} ${Tunnel.alive}"
                 if (state != shown) { shown = state; draw() }
                 val now = Send.sent.get()
                 live?.text = "Bheja: ${now / 1048576} / ${Send.total / 1048576} MB  ·  %.1f MB/s".format((now - last).coerceAtLeast(0) / 1048576.0)
@@ -176,6 +174,10 @@ class SendActivity : Activity() {
                 addView(text(Send.names, 12f).apply { alpha = .7f; maxLines = 8 })
                 live = text("", 14f); addView(live)
             }, gap())
+            if (Send.far && !Tunnel.alive) {
+                page.addView(text("Tunnel band hai. ${Tunnel.last}", 13f), gap())
+                button("Naya link banao (purana link nahi chalega)", "#FFD6A5") { Send.reconnect(this) }
+            }
             if (Send.far) Send.link?.let { l ->
                 button("Link copy karo", "#FFD6A5") { copy(l) }
                 button("Link dost ko bhejo", "#FFFDF7") { startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, l), "Bhejo")) }

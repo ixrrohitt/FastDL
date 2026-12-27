@@ -279,10 +279,23 @@ class App : Application() {
 }
 
 class Keep : Service() {
+    private var cpu: PowerManager.WakeLock? = null
+    private var wifi: android.net.wifi.WifiManager.WifiLock? = null
+    @Suppress("DEPRECATION")
+    private fun awake(on: Boolean) {
+        if (on && cpu == null) {
+            cpu = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "fastdl:transfer").apply { acquire(6 * 3600_000L) }
+            wifi = (applicationContext.getSystemService(Context.WIFI_SERVICE) as android.net.wifi.WifiManager).createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "fastdl").apply { acquire() }
+        } else if (!on) {
+            cpu?.let { if (it.isHeld) it.release() }; wifi?.let { if (it.isHeld) it.release() }; cpu = null; wifi = null
+        }
+    }
+    override fun onDestroy() { awake(false); super.onDestroy() }
     override fun onTimeout(startId: Int, fgsType: Int) { Engine.tasks.forEach { it.stop = true }; stopSelf() }
     override fun onBind(i: Intent?): IBinder? = null
     override fun onStartCommand(i: Intent?, f: Int, s: Int): Int {
         startForeground(1, Engine.builder(this).setSmallIcon(android.R.drawable.stat_sys_download).setContentTitle("FastDL working").build())
+        awake(Engine.active.get() > 0)
         if (Engine.active.get() == 0) stopSelf()
         return START_NOT_STICKY
     }
